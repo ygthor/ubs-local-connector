@@ -2315,6 +2315,31 @@ function convert($remote_table_name, $dataRow, $direction = 'to_remote')
             if (!empty($converted['product_name'])) {
                 $converted['description'] = $converted['product_name'];
             }
+
+            // Convert UBS COMMENT lines back to Laravel quantity_notes JSON.
+            // Format written to UBS: "yellow - 1\nred - 2"
+            if (isset($dataRow['COMMENT']) && is_string($dataRow['COMMENT'])) {
+                $comment = trim($dataRow['COMMENT']);
+                $parsedNotes = [];
+
+                if ($comment !== '') {
+                    $parts = preg_split('/(?:\r\n|\r|\n|;)/', $comment);
+                    foreach ($parts as $part) {
+                        $part = trim($part);
+                        if (!preg_match('/^(.*?)\s+-\s*([0-9]+(?:\.[0-9]+)?)$/', $part, $match)) {
+                            continue;
+                        }
+
+                        $text = trim($match[1]);
+                        $quantity = (float) $match[2];
+                        if ($text !== '' && $quantity > 0) {
+                            $parsedNotes[] = ['text' => $text, 'quantity' => $quantity];
+                        }
+                    }
+                }
+
+                $converted['quantity_notes'] = $parsedNotes ? json_encode($parsedNotes) : null;
+            }
         }
 
         // Special handling for orders: Combine UBS DATE with CREATED_ON's time
@@ -2454,6 +2479,40 @@ function convert($remote_table_name, $dataRow, $direction = 'to_remote')
         if ($remote_table_name == 'order_items') {
             $freeGoodValue = $dataRow['is_free_good'] ?? 0;
             $isFreeGood = (int)$freeGoodValue === 1;
+
+            // Combine quantity_notes into the UBS COMMENT memo field.
+            $quantityNotes = $dataRow['quantity_notes'] ?? null;
+            $existingComment = null;
+            if ($quantityNotes === null && isset($dataRow['COMMENT']) && is_string($dataRow['COMMENT'])) {
+                $existingComment = $dataRow['COMMENT'];
+                $quantityNotes = null;
+            }
+            if (is_string($quantityNotes) && $quantityNotes !== '') {
+                $decodedNotes = json_decode($quantityNotes, true);
+                if (is_array($decodedNotes)) {
+                    $quantityNotes = $decodedNotes;
+                }
+            }
+
+            $commentLines = [];
+            if (is_array($quantityNotes)) {
+                foreach ($quantityNotes as $note) {
+                    if (!is_array($note) || empty(trim((string) ($note['text'] ?? '')))) {
+                        continue;
+                    }
+
+                    $quantity = (float) ($note['quantity'] ?? 0);
+                    if ($quantity <= 0) {
+                        continue;
+                    }
+
+                    $quantityText = rtrim(rtrim(number_format($quantity, 2, '.', ''), '0'), '.');
+                    $commentLines[] = trim((string) $note['text']) . ' - ' . $quantityText;
+                }
+            }
+            $converted['COMMENT'] = $commentLines
+                ? implode("\n", $commentLines)
+                : ($existingComment !== null ? $existingComment : null);
 
             // Format DATE field - use converted['DATE'] from mapping or fallback
             $converted['DATE'] = extractDate($converted['DATE'] ?? null);

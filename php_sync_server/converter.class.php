@@ -182,6 +182,7 @@ class Converter
                 'AMT1' => 'amount',
                 'AMT' => 'amount',
                 'QTY1' => 'quantity',
+                    'COMMENT' => 'quantity_notes',
                      
                 'TRDATETIME' => 'created_at',
                 'CREATED_ON' => 'created_at',
