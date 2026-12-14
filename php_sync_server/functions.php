@@ -1809,7 +1809,13 @@ function updateUbsRecord($editor, $row, $record, $table_name)
             }
         }
 
-        // Truncate string values to match column length (important for DBF files)
+        // Handle character and memo fields
+        if ($fieldType === 'M' && ($value === null || $value === '')) {
+            // Clear memo pointer directly to avoid php-xbase PHP 8 fread(0) ValueError on empty memo update
+            $row->setGenuine($actualFieldName, null);
+            $updatedFields[] = $actualFieldName;
+            continue;
+        }
         if (in_array($fieldType, ['C', 'M']) && is_string($value)) {
             // Convert to string and ensure it fits within field length
             $value = (string)$value;
@@ -1820,9 +1826,14 @@ function updateUbsRecord($editor, $row, $record, $table_name)
                 $value = $converted;
             }
 
-            // Truncate to exact byte length (DBF uses fixed-length fields)
-            if (strlen($value) > $fieldLength) {
+            // Only truncate fixed-length 'C' fields (Memo 'M' length is the 4-byte FPT pointer size, not max text length)
+            if ($fieldType === 'C' && strlen($value) > $fieldLength) {
                 $value = substr($value, 0, $fieldLength);
+            }
+
+            // Skip rewriting memo block in FPT if value is unchanged
+            if ($fieldType === 'M' && (string)($row->get($actualFieldName) ?? '') === $value) {
+                continue;
             }
         }
 
@@ -1981,7 +1992,7 @@ function insertUbsRecord($editor, $record, $table_name, $full_table_name = null,
                 }
             }
 
-            // Truncate string values to match column length (important for DBF files)
+            // Handle character and memo fields
             if (in_array($fieldType, ['C', 'M']) && is_string($value)) {
                 // Convert to string and ensure it fits within field length
                 $value = (string)$value;
@@ -1992,18 +2003,20 @@ function insertUbsRecord($editor, $record, $table_name, $full_table_name = null,
                     $value = $converted;
                 }
 
-                // ✅ FIX: Truncate to exact byte length using mb_strcut for multi-byte safety
+                // Only truncate fixed-length 'C' fields (Memo 'M' length is the 4-byte FPT pointer size, not max text length)
                 // DBF uses fixed-length fields based on BYTES, not characters
-                $byteLength = strlen($value);
-                if ($byteLength > $fieldLength) {
-                    // Use mb_strcut to safely truncate without breaking multi-byte characters
-                    $value = mb_strcut($value, 0, $fieldLength, 'CP1252');
-                    
-                    // Double-check byte length after truncation
-                    $byteLengthAfter = strlen($value);
-                    if ($byteLengthAfter > $fieldLength) {
-                        // Fallback: force truncate to exact byte length
-                        $value = substr($value, 0, $fieldLength);
+                if ($fieldType === 'C') {
+                    $byteLength = strlen($value);
+                    if ($byteLength > $fieldLength) {
+                        // Use mb_strcut to safely truncate without breaking multi-byte characters
+                        $value = mb_strcut($value, 0, $fieldLength, 'CP1252');
+                        
+                        // Double-check byte length after truncation
+                        $byteLengthAfter = strlen($value);
+                        if ($byteLengthAfter > $fieldLength) {
+                            // Fallback: force truncate to exact byte length
+                            $value = substr($value, 0, $fieldLength);
+                        }
                     }
                 }
             }
@@ -2511,7 +2524,7 @@ function convert($remote_table_name, $dataRow, $direction = 'to_remote')
                 }
             }
             $converted['COMMENT'] = $commentLines
-                ? implode("\n", $commentLines)
+                ? implode("\r\n", $commentLines)
                 : ($existingComment !== null ? $existingComment : null);
 
             // Format DATE field - use converted['DATE'] from mapping or fallback
