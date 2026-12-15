@@ -426,7 +426,7 @@ function fetchRemoteDataByKeys($table, $keys, $updatedAfter = null, $resyncDate 
                         $sql);
                 }
                 $sql = str_replace("SELECT *", "SELECT oi.*", $sql);
-                $sql .= " AND (DATE(oi.created_at) = '" . $db->escape($resyncDate) . "' OR DATE(oi.updated_at) = '" . $db->escape($resyncDate) . "' OR DATE(o.order_date) = '" . $db->escape($resyncDate) . "')";
+                $sql .= " AND o.type != 'DO' AND (DATE(oi.created_at) = '" . $db->escape($resyncDate) . "' OR DATE(oi.updated_at) = '" . $db->escape($resyncDate) . "' OR DATE(o.order_date) = '" . $db->escape($resyncDate) . "')";
             } else {
                 $sql .= " AND (DATE(created_at) = '" . $db->escape($resyncDate) . "' OR DATE(updated_at) = '" . $db->escape($resyncDate) . "')";
             }
@@ -461,8 +461,8 @@ function fetchRemoteDataByKeys($table, $keys, $updatedAfter = null, $resyncDate 
                     // Update SELECT to use oi.* to avoid duplicate columns from JOIN
                     $sql = str_replace("SELECT *", "SELECT oi.*", $sql);
 
-                    // Add date filters
-                    $sql .= " AND (oi.`$column_updated_at` > '" . $db->escape($updatedAfter) . "' OR o.order_date > '" . $db->escape($updatedAfter) . "')";
+                    // Add date filters (exclude DO items)
+                    $sql .= " AND o.type != 'DO' AND (oi.`$column_updated_at` > '" . $db->escape($updatedAfter) . "' OR o.order_date > '" . $db->escape($updatedAfter) . "')";
                 }
             }
             // For other tables: Use standard updated_at filter

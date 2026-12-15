@@ -706,6 +706,13 @@ function batchUpsertUbs($table, $records, $batchSize = 500)
     $arr = parseUbsTable($table);
     $table_name = $arr['table'];
     $directory = strtoupper($arr['database']);
+
+    // Skip DO orders Remote→UBS (UBS → Remote insert-only)
+    if ($table_name === 'artran') {
+        $records = array_values(array_filter($records, fn($r) => strtoupper(trim($r['TYPE'] ?? $r['type'] ?? '')) !== 'DO'));
+        if (empty($records)) return ['inserts' => [], 'updates' => []];
+    }
+
     $path = "C:/$directory/" . ENV::DBF_SUBPATH . "/{$table_name}.dbf";
 
     $keyField = Converter::primaryKey($table);
@@ -3046,8 +3053,12 @@ function syncEntity($entity, $ubs_data, $remote_data)
             // Only UBS data exists - sync to remote
             $sync['remote_data'][] = convert($remote_table_name, $ubs, 'to_remote');
         } elseif (!$ubs && $remote) {
-            // Only remote data exists - sync to UBS
-            $sync['ubs_data'][] = convert($remote_table_name, $remote, 'to_ubs');
+            // Only remote data exists - sync to UBS (skip DO orders: UBS → Remote only)
+            if ($remote_table_name === 'orders' && strtoupper(trim($remote['type'] ?? '')) === 'DO') {
+                // Skip syncing DO back to UBS
+            } else {
+                $sync['ubs_data'][] = convert($remote_table_name, $remote, 'to_ubs');
+            }
         } elseif ($ubs && $remote) {
             // Both exist - compare timestamps with validation
             $ubs_updated_on = $ubs['UPDATED_ON'] ?? null;
@@ -3081,7 +3092,11 @@ function syncEntity($entity, $ubs_data, $remote_data)
             if ($ubs_time > $remote_time) {
                 $sync['remote_data'][] = convert($remote_table_name, $ubs, 'to_remote');
             } elseif ($remote_time > $ubs_time) {
-                $sync['ubs_data'][] = convert($remote_table_name, $remote, 'to_ubs');
+                if ($remote_table_name === 'orders' && strtoupper(trim($remote['type'] ?? '')) === 'DO') {
+                    // Skip syncing DO back to UBS
+                } else {
+                    $sync['ubs_data'][] = convert($remote_table_name, $remote, 'to_ubs');
+                }
             } elseif ($ubs_time == $remote_time) {
                 // ✅ SAFE: Log conflicts when timestamps are equal
                 logSyncConflict($entity, $key, $ubs_updated_on, $remote_updated_on);
